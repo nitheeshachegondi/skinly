@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Product } from "@/data/products";
 import { getLivePrice } from "@/lib/priceEngine";
 import ProductCard from "@/components/ProductCard";
 import { Sparkles, Loader2 } from "lucide-react";
+
+const AGENT_ID = "lvc_jR9jLK0YqTMGdL_kroEbKb0";
 
 const examplePrompts = [
   "I keep getting pimples on my chin",
@@ -22,14 +24,27 @@ export default function RecommendPage() {
     reasoning: string;
     products: Product[];
   } | null>(null);
+  const conversationId = useRef(crypto.randomUUID());
 
   async function handleSubmit(text?: string) {
     const concern = (text ?? input).trim();
     if (!concern) return;
+    const isSuggested = text != null;
 
     setLoading(true);
     setError(null);
     setResult(null);
+
+    const promptMessageId = crypto.randomUUID();
+    if (typeof window !== "undefined" && typeof pendo !== "undefined") {
+      pendo.trackAgent("prompt", {
+        agentId: AGENT_ID,
+        conversationId: conversationId.current,
+        messageId: promptMessageId,
+        content: concern,
+        suggestedPrompt: isSuggested,
+      });
+    }
 
     try {
       const res = await fetch("/api/recommend", {
@@ -45,6 +60,16 @@ export default function RecommendPage() {
       }
 
       setResult(data);
+
+      if (typeof window !== "undefined" && typeof pendo !== "undefined") {
+        pendo.trackAgent("agent_response", {
+          agentId: AGENT_ID,
+          conversationId: conversationId.current,
+          messageId: crypto.randomUUID(),
+          content: JSON.stringify({ matchedConcern: data.matchedConcern, reasoning: data.reasoning }),
+          modelUsed: "llama-3.3-70b-versatile",
+        });
+      }
     } catch {
       setError("Couldn't reach the recommendation engine. Try again.");
     } finally {
