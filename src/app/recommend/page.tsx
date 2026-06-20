@@ -40,13 +40,44 @@ export default function RecommendPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        setError(data.error ?? "Something went wrong.");
+        const errMsg = data.error ?? "Something went wrong.";
+        setError(errMsg);
+
+        // Track recommendation failure (API error)
+        if (typeof window !== "undefined" && window.pendo) {
+          pendo.track("recommendation_failed", {
+            concern_text: concern,
+            error_message: errMsg.substring(0, 200),
+            error_type: "api_error",
+          });
+        }
         return;
       }
 
       setResult(data);
+
+      // Track successful AI recommendation
+      if (typeof window !== "undefined" && window.pendo) {
+        pendo.track("recommendation_generated", {
+          concern_text: concern,
+          matched_concern: data.matchedConcern ?? "",
+          products_returned_count: data.products?.length ?? 0,
+          product_ids: (data.products ?? []).map((p: Product) => p.id).join(","),
+          reasoning: (data.reasoning ?? "").substring(0, 200),
+          used_example_prompt: examplePrompts.includes(concern),
+        });
+      }
     } catch {
       setError("Couldn't reach the recommendation engine. Try again.");
+
+      // Track recommendation failure (network/parse error)
+      if (typeof window !== "undefined" && window.pendo) {
+        pendo.track("recommendation_failed", {
+          concern_text: concern,
+          error_message: "Couldn't reach the recommendation engine.",
+          error_type: "network_error",
+        });
+      }
     } finally {
       setLoading(false);
     }

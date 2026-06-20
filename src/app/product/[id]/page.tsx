@@ -102,6 +102,21 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 href={link.url}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  if (typeof window !== "undefined" && window.pendo) {
+                    pendo.track("store_link_clicked", {
+                      product_id: product.id,
+                      product_name: product.name,
+                      brand: product.brand,
+                      category: product.category,
+                      store_name: link.store,
+                      current_price: livePrice?.price ?? product.basePrice,
+                      mrp: product.mrp,
+                      percent_off: livePrice?.percentOff ?? 0,
+                      source_page: "product_detail",
+                    });
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-4 py-2 text-xs font-medium text-ink-soft hover:border-clay hover:text-clay transition-colors"
               >
                 {link.store}

@@ -42,6 +42,10 @@ const CartContext = createContext<CartContextValue | undefined>(undefined);
 const CART_KEY = "skinly_cart_v1";
 const ALERTS_KEY = "skinly_alerts_v1";
 
+// Module-level Set to prevent price_drop_detected from re-firing
+// for the same product+price combination across component remounts.
+const trackedPriceDrops = new Set<string>();
+
 export function CartProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
@@ -100,6 +104,25 @@ export function CartProvider({ children }: { children: ReactNode }) {
               seenAt: new Date().toISOString(),
               read: false,
             };
+
+            // Track price drop (module-level dedup prevents re-firing)
+            const dropKey = `${item.productId}-${live.price}`;
+            if (!trackedPriceDrops.has(dropKey)) {
+              trackedPriceDrops.add(dropKey);
+              const dropAmount = item.priceWhenAdded - live.price;
+              const dropPct = Math.round((dropAmount / item.priceWhenAdded) * 100);
+              if (typeof window !== "undefined" && window.pendo) {
+                pendo.track("price_drop_detected", {
+                  product_id: item.productId,
+                  product_name: product.name,
+                  old_price: item.priceWhenAdded,
+                  new_price: live.price,
+                  drop_amount: dropAmount,
+                  drop_percentage: dropPct,
+                });
+              }
+            }
+
             return [alert, ...currentAlerts];
           });
         }
@@ -117,10 +140,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, [hydrated, checkForDrops]);
 
   const addToCart = (productId: string) => {
+    const product = products.find((p) => p.id === productId);
+    const live = product ? getLivePrice(product) : null;
+
     setItems((prev) => {
       if (prev.some((i) => i.productId === productId)) return prev;
-      const product = products.find((p) => p.id === productId);
-      const live = product ? getLivePrice(product) : null;
       return [
         ...prev,
         {
@@ -130,10 +154,47 @@ export function CartProvider({ children }: { children: ReactNode }) {
         },
       ];
     });
+
+    // Track add-to-cart (only if not already in cart)
+    if (product && !items.some((i) => i.productId === productId)) {
+      const priceAdded = live?.price ?? product.basePrice ?? 0;
+      if (typeof window !== "undefined" && window.pendo) {
+        pendo.track("product_added_to_cart", {
+          product_id: product.id,
+          product_name: product.name,
+          brand: product.brand,
+          category: product.category,
+          price_when_added: priceAdded,
+          mrp: product.mrp,
+          percent_off: live?.percentOff ?? 0,
+          concerns: product.concerns.join(","),
+          cart_size_after: items.length + 1,
+        });
+      }
+    }
   };
 
   const removeFromCart = (productId: string) => {
+    // Capture context before removal for tracking
+    const cartItem = items.find((i) => i.productId === productId);
+    const product = products.find((p) => p.id === productId);
+
     setItems((prev) => prev.filter((i) => i.productId !== productId));
+
+    if (product && cartItem) {
+      const live = getLivePrice(product);
+      if (typeof window !== "undefined" && window.pendo) {
+        pendo.track("product_removed_from_cart", {
+          product_id: product.id,
+          product_name: product.name,
+          brand: product.brand,
+          category: product.category,
+          price_when_added: cartItem.priceWhenAdded,
+          current_price: live.price,
+          cart_size_after: items.length - 1,
+        });
+      }
+    }
   };
 
   const isInCart = (productId: string) => items.some((i) => i.productId === productId);
